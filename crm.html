@@ -35,6 +35,8 @@
   .tf-act { display:inline-flex; align-items:center; justify-content:center; min-width:38px; min-height:38px; }
   @media (max-width: 1180px) {
     #crm-main { padding:24px!important; }
+    .tf-page { padding:8px 4px!important; }
+    .tf-lbl { display:none; }
     #crm-main th, #crm-main td { white-space:nowrap; }
     .tf-act { min-width:44px; min-height:44px; font-size:16px!important; }
   }
@@ -47,6 +49,8 @@
     .tf-clients tr > :nth-child(4) { display:none; }
     .tf-abos tr > :nth-child(4) { display:none; }
     .tf-compact th, .tf-compact td { padding:9px 8px!important; }
+    .tf-page { padding:0!important; }
+    .tf-prospects td:first-child { max-width:190px; overflow:hidden; text-overflow:ellipsis; }
   }
   @media (max-width: 767px) {
     .crm-hamburger { display:flex; }
@@ -56,7 +60,7 @@
     #crm-main { padding:16px!important;padding-top:60px!important;overflow-x:hidden; }
 
     /* Grid stats 2 colonnes */
-    #crm-main div[style*="repeat(4,1fr)"] { grid-template-columns:repeat(2,1fr)!important; }
+    #crm-main div[style*="repeat(4,1fr)"], #crm-main div[style*="repeat(4, 1fr)"] { grid-template-columns:repeat(2,1fr)!important; }
 
     #crm-main th, #crm-main td { white-space:nowrap; }
 
@@ -3999,14 +4003,71 @@
       const [edit, setEdit] = useState(null); // {id, email, first_name}
       const [saving, setSaving] = useState(false);
       const [info, setInfo] = useState('');
+      const [dernierClic, setDernierClic] = useState({}); // email (minuscules) -> date du dernier clic
+      const [conversion, setConversion] = useState(null); // id du prospect en cours de passage en client
 
       async function load() {
-        const { data, error } = await sb.from('crm_newsletter_prospects')
-          .select('*')
-          .order('subscribed_at', {ascending: false});
+        const [{ data, error }, clics] = await Promise.all([
+          sb.from('crm_newsletter_prospects')
+            .select('*')
+            .order('subscribed_at', {ascending: false}),
+          sb.from('newsletter_engagement')
+            .select('email,occurred_at')
+            .eq('event_type', 'clicked')
+            .order('occurred_at', {ascending: false})
+            .limit(10000)
+        ]);
         if (error) setErreur(error.message);
         setSubs(data || []);
+        const m = {};
+        (clics.data || []).forEach(c => {
+          const k = (c.email || '').toLowerCase();
+          if (k && !m[k]) m[k] = c.occurred_at; // tri décroissant : la première occurrence est la plus récente
+        });
+        setDernierClic(m);
         setLoading(false);
+      }
+
+      // Crée la fiche client à partir du prospect, sans doublon (comparaison d'email insensible à la casse)
+      async function passerEnClient(s) {
+        const email = (s.email || '').trim().toLowerCase();
+        if (!email) return;
+        if (!confirm('Créer une fiche client pour ' + email + ' ?')) return;
+        setConversion(s.id);
+        const { data: existe, error: errLecture } = await sb.from('clients').select('id').ilike('email', email).limit(1);
+        if (errLecture) { setConversion(null); flash('Erreur : ' + errLecture.message); return; }
+        if (existe && existe.length) { setConversion(null); flash('Ce prospect est déjà client'); load(); return; }
+        const { error } = await sb.from('clients').insert({
+          email, prenom: (s.first_name || '').trim() || null,
+          type: 'particulier', source: 'newsletter', statut: 'actif'
+        });
+        setConversion(null);
+        if (error) { flash(error.code === '23505' ? 'Ce prospect est déjà client' : 'Erreur : ' + error.message); return; }
+        flash('Fiche client créée pour ' + email);
+        load();
+      }
+
+      function exportCsv() {
+        const statutTxt = { en_cours:'Actif', termine_a_reagi:'Terminé', archive:'Archivé', desinscrit:'Désabonné' };
+        const esc = v => {
+          let t = v == null ? '' : String(v);
+          if (/^[=+\-@]/.test(t)) t = "'" + t; // évite l'interprétation en formule par le tableur
+          return /[";\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+        };
+        const d = v => v ? new Date(v).toLocaleDateString('fr-FR') : '';
+        const lignes = [['Email','Prénom','Inscrit le','Étape','Ouvertures','Clics','Dernier clic','Statut','Client']]
+          .concat(filtered.map(s => [
+            s.email, s.first_name || '', d(s.subscribed_at), Math.min(s.current_step,30) + '/30',
+            s.nb_ouvertures || 0, s.nb_clics || 0, d(dernierClic[(s.email||'').toLowerCase()]),
+            statutTxt[s.statut_newsletter] || s.statut_newsletter || '', s.est_client ? 'Oui' : 'Non'
+          ]));
+        const csv = '\uFEFF' + lignes.map(l => l.map(esc).join(';')).join('\r\n');
+        const url = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'}));
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'prospects-' + filter + '-' + new Date().toISOString().slice(0,10) + '.csv';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
       useEffect(() => { load(); }, []);
 
@@ -4083,13 +4144,16 @@
         ['archive','Archivés',nbArchives],
       ];
 
-      return h('div', {style:{padding:'28px 32px'}},
+      return h('div', {className:'tf-page', style:{padding:'28px 32px'}},
         // Header
-        h('div', {style:{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:24}},
+        h('div', {style:{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:24,gap:12,flexWrap:'wrap'}},
           h('div', null,
             h('div', {style:{fontSize:22,fontWeight:800,color:C.white}}, '🎯 Prospects Newsletter'),
             h('div', {style:{fontSize:13,color:C.muted,marginTop:3}}, 'Abonnés à la séquence drip hebdomadaire')
-          )
+          ),
+          h('button', {onClick:exportCsv, disabled:loading || filtered.length===0, className:'tf-act',
+            style:{background:'transparent',border:`1px solid ${C.gold}`,color:C.gold,borderRadius:10,padding:'9px 16px',cursor:'pointer',fontSize:13,fontWeight:700,whiteSpace:'nowrap',opacity:(loading||filtered.length===0)?0.5:1}},
+            `⬇️ Export CSV (${filtered.length})`)
         ),
 
         info && h('div', {style:{background:C.card,border:`1px solid ${C.gold}`,color:C.white,borderRadius:10,padding:'10px 14px',fontSize:13,marginBottom:14}}, info),
@@ -4162,9 +4226,12 @@
                           )
                         ),
                         h('td', {style:{padding:'11px 14px',color:s.nb_ouvertures>0?C.white:C.muted}}, s.nb_ouvertures || 0),
-                        h('td', {style:{padding:'11px 14px',color:s.nb_clics>0?C.gold:C.muted,fontWeight:s.nb_clics>0?700:400}}, s.nb_clics || 0),
+                        h('td', {style:{padding:'11px 14px',color:s.nb_clics>0?C.gold:C.muted,fontWeight:s.nb_clics>0?700:400}}, s.nb_clics || 0,
+                          dernierClic[(s.email||'').toLowerCase()] && h('div', {style:{fontSize:11,fontWeight:400,color:C.muted,marginTop:2}}, 'dernier : ' + fmt(dernierClic[(s.email||'').toLowerCase()]))
+                        ),
                         h('td', {style:{padding:'11px 14px'}}, statutBadge(s)),
                         h('td', {style:{padding:'11px 14px',whiteSpace:'nowrap'}},
+                          !s.est_client && miniBtn(conversion===s.id ? '…' : ['👤', h('span', {key:'l', className:'tf-lbl'}, ' Passer en client')], () => passerEnClient(s), C.green, 'Passer en client'),
                           miniBtn('✏️', () => setEdit({id:s.id, email:s.email, first_name:s.first_name||''}), null, 'Modifier'),
                           miniBtn('🗑️', () => removeSub(s), C.red, 'Supprimer')
                         )
