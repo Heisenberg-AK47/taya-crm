@@ -27,6 +27,27 @@
   #crm-sidebar { transition:left 0.25s; }
   #crm-overlay { display:none;position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:199; }
   .crm-hamburger { display:none;position:fixed;top:14px;left:14px;z-index:300;background:#122033;border:1px solid rgba(255,255,255,0.12);border-radius:10px;width:42px;height:42px;cursor:pointer;color:#f0f4f8;font-size:22px;line-height:1;align-items:center;justify-content:center; }
+  /* ── Tableaux adaptatifs (iPad, téléphone) ─────────── */
+  .tf-scroll { width:100%; max-width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch; }
+  .tf-scroll > table { min-width:100%; }
+  .tf-sticky-last tr > :last-child { position:sticky; right:0; z-index:1; background:#16273a; box-shadow:-8px 0 10px -8px rgba(0,0,0,0.6); }
+  .tf-sticky-last thead tr > :last-child { background:#122033; }
+  .tf-act { display:inline-flex; align-items:center; justify-content:center; min-width:38px; min-height:38px; }
+  @media (max-width: 1180px) {
+    #crm-main { padding:24px!important; }
+    #crm-main th, #crm-main td { white-space:nowrap; }
+    .tf-act { min-width:44px; min-height:44px; font-size:16px!important; }
+  }
+  @media (max-width: 1149px) {
+    .tf-prospects tr > :nth-child(2), .tf-prospects tr > :nth-child(3) { display:none; }
+    .tf-clients tr > :nth-child(2), .tf-clients tr > :nth-child(3) { display:none; }
+  }
+  @media (max-width: 699px) {
+    .tf-prospects tr > :nth-child(4) { display:none; }
+    .tf-clients tr > :nth-child(4) { display:none; }
+    .tf-abos tr > :nth-child(4) { display:none; }
+    .tf-compact th, .tf-compact td { padding:9px 8px!important; }
+  }
   @media (max-width: 767px) {
     .crm-hamburger { display:flex; }
     #crm-sidebar { position:fixed!important;left:-240px;top:0;bottom:0;z-index:200;width:230px!important;min-height:100vh; }
@@ -37,8 +58,6 @@
     /* Grid stats 2 colonnes */
     #crm-main div[style*="repeat(4,1fr)"] { grid-template-columns:repeat(2,1fr)!important; }
 
-    /* Tables: scroll interne uniquement */
-    #crm-main table { display:block;overflow-x:auto;-webkit-overflow-scrolling:touch;width:100%;max-width:100%; }
     #crm-main th, #crm-main td { white-space:nowrap; }
 
     /* Prevent full-page horizontal scroll */
@@ -88,7 +107,12 @@
     import { useState, useEffect, useMemo } from 'react';
     import { createRoot } from 'react-dom/client';
     import { createClient } from '@supabase/supabase-js';
-    import { createElement as h } from 'react';
+    import { createElement as rawH } from 'react';
+    // Tout tableau est placé dans un conteneur à défilement horizontal (tablette / téléphone)
+    const h = (type, props, ...children) =>
+      type === 'table'
+        ? rawH('div', {className:'tf-scroll', key: props && props.key}, rawH(type, props, ...children))
+        : rawH(type, props, ...children);
     import { creerReponses } from './js/reponses.js';
 
     const sb = createClient(
@@ -434,7 +458,7 @@
             h('button',{onClick:()=>sb.auth.signOut(),style:{width:'100%',background:'transparent',color:C.muted,border:`1px solid ${C.border}`,borderRadius:10,padding:'10px',fontSize:13,cursor:'pointer'}},'Déconnexion')
           )
         ),
-        h('main',{id:'crm-main',style:{flex:1,padding:40,overflowY:'auto',maxHeight:'100vh',color:C.white}},
+        h('main',{id:'crm-main',style:{flex:1,minWidth:0,padding:40,overflowY:'auto',maxHeight:'100vh',color:C.white}},
           h(Page,null)
         )
       );
@@ -932,7 +956,7 @@
             h('div',{style:{fontSize:13}},'Modifiez vos filtres ou ajoutez un nouveau client'),
             isAdmin&&h('button',{onClick:openNew,style:{...btn,marginTop:16,fontSize:13}},'+ Ajouter un client')
           )
-          :h('table',{style:{width:'100%',borderCollapse:'collapse'}},
+          :h('table',{className:'tf-clients tf-sticky-last tf-compact',style:{width:'100%',borderCollapse:'collapse'}},
             h('thead',null,h('tr',null,
               ...['Client','Groupes','Objectif','Programme','Abonnement','Statut',''].map(l=>h('th',{key:l,style:th},l))
             )),
@@ -967,7 +991,7 @@
                 h('td',{style:td},c.plan_nom?h('span',{style:{background:`${C.purple}22`,color:C.purple,fontSize:11,fontWeight:600,padding:'3px 10px',borderRadius:20}},c.plan_nom):h('span',{style:{color:C.muted,fontSize:12}},'—')),
                 h('td',{style:td},h('span',{style:{background:c.statut==='actif'?`${C.green}22`:c.statut==='inactif'?`${C.gold}22`:'rgba(255,255,255,0.06)',color:c.statut==='actif'?C.green:c.statut==='inactif'?C.gold:C.muted,fontSize:11,fontWeight:600,padding:'3px 10px',borderRadius:20}},c.statut||'actif')),
                 h('td',{style:{...td,textAlign:'right'}},
-                  h('button',{onClick:e=>{e.stopPropagation();openEdit(c);},style:{background:'transparent',border:`1px solid ${C.border}`,color:C.muted,borderRadius:6,padding:'4px 8px',cursor:'pointer',fontSize:11}},'✏️')
+                  h('button',{className:'tf-act',onClick:e=>{e.stopPropagation();openEdit(c);},style:{background:'transparent',border:`1px solid ${C.border}`,color:C.muted,borderRadius:6,padding:'4px 8px',cursor:'pointer',fontSize:11}},'✏️')
                 )
               );
             }))
@@ -2398,7 +2422,7 @@
                   h('div',null,'Aucun abonnement trouvé'),
                   h('div',{style:{fontSize:12,marginTop:8}},'Cliquez sur "+ Nouvel abonnement" pour commencer')
                 )
-              : h('table',{style:{width:'100%',borderCollapse:'collapse'}},
+              : h('table',{className:'tf-abos tf-sticky-last tf-compact',style:{width:'100%',borderCollapse:'collapse'}},
                   h('thead',null,h('tr',null,...['Client','Formule','Statut','Renouvellement','Actions'].map(l=>h('th',{key:l,style:th},l)))),
                   h('tbody',null,...filtered.map((a,i)=>h('tr',{key:i},
                     h('td',{style:td},h('div',null,a.profiles?.full_name||'—',h('div',{style:{fontSize:12,color:C.muted}},a.profiles?.email||''))),
@@ -4048,7 +4072,7 @@
         if (s.statut_newsletter === 'termine_a_reagi') return badge('Terminé', C.blue);
         return badge('Actif', C.green);
       };
-      const miniBtn = (label, onClick, color) => h('button', {onClick, title: label, style:{background:'transparent',border:`1px solid ${C.border}`,color: color || C.muted,borderRadius:8,padding:'6px 10px',cursor:'pointer',fontSize:13,marginRight:6}}, label);
+      const miniBtn = (label, onClick, color, titre) => h('button', {onClick, title: titre || label, 'aria-label': titre || label, className:'tf-act', style:{background:'transparent',border:`1px solid ${C.border}`,color: color || C.muted,borderRadius:8,padding:'6px 10px',cursor:'pointer',fontSize:13,marginRight:6}}, label);
 
       const filters = [
         ['all','Tous',total],
@@ -4111,7 +4135,7 @@
           : filtered.length === 0
             ? h('div', {style:{textAlign:'center',padding:40,color:C.muted}}, 'Aucun prospect trouvé')
             : h('div', {style:{background:C.card,border:`1px solid ${C.border}`,borderRadius:14,overflow:'hidden'}},
-                h('table', {style:{width:'100%',borderCollapse:'collapse',fontSize:13}},
+                h('table', {className:'tf-prospects tf-sticky-last tf-compact',style:{width:'100%',borderCollapse:'collapse',fontSize:13}},
                   h('thead', null,
                     h('tr', {style:{borderBottom:`1px solid ${C.border}`,background:C.soft}},
                       ...['Email','Prénom','Inscrit le','Étape','Ouv.','Clics','Statut','Actions'].map(col =>
@@ -4141,8 +4165,8 @@
                         h('td', {style:{padding:'11px 14px',color:s.nb_clics>0?C.gold:C.muted,fontWeight:s.nb_clics>0?700:400}}, s.nb_clics || 0),
                         h('td', {style:{padding:'11px 14px'}}, statutBadge(s)),
                         h('td', {style:{padding:'11px 14px',whiteSpace:'nowrap'}},
-                          miniBtn('✏️', () => setEdit({id:s.id, email:s.email, first_name:s.first_name||''})),
-                          miniBtn('🗑️', () => removeSub(s), C.red)
+                          miniBtn('✏️', () => setEdit({id:s.id, email:s.email, first_name:s.first_name||''}), null, 'Modifier'),
+                          miniBtn('🗑️', () => removeSub(s), C.red, 'Supprimer')
                         )
                       )
                     )
