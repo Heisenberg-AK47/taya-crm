@@ -89,7 +89,7 @@
     import { createRoot } from 'react-dom/client';
     import { createClient } from '@supabase/supabase-js';
     import { createElement as h } from 'react';
-    import { creerReponses } from './js/reponses.js';
+    import { creerReponses } from './reponses.js';
 
     const sb = createClient(
       'https://esylzsacjkimcqxllhwd.supabase.co',
@@ -380,7 +380,7 @@
         h('div',{style:{width:'100%',maxWidth:420,padding:'0 20px',position:'relative',zIndex:1}},
           // Logo + titre
           h('div',{style:{textAlign:'center',marginBottom:40}},
-            h('div',{dangerouslySetInnerHTML:{__html:`<img src="/assets/logo.png" alt="Taya Fitness" style="width:200px;height:auto;display:inline-block">`}}),
+            h('div',{dangerouslySetInnerHTML:{__html:`<img src="https://www.tayafitness.com/assets/logo.png" alt="Taya Fitness" style="width:200px;height:auto;display:inline-block">`}}),
             h('div',{style:{marginTop:16,display:'flex',alignItems:'center',justifyContent:'center',gap:8}},
               h('div',{style:{height:'1px',flex:1,background:`rgba(255,107,74,0.25)`}}),
               h('span',{style:{fontSize:11,fontWeight:700,letterSpacing:'0.18em',textTransform:'uppercase',color:C.gold}},'Espace coach'),
@@ -422,7 +422,7 @@
         h('div',{id:'crm-sidebar',style:{width:230,background:C.soft,borderRight:`1px solid ${C.border}`,display:'flex',flexDirection:'column',minHeight:'100vh',flexShrink:0}},
           h('div',{style:{padding:'28px 20px 20px',borderBottom:`1px solid ${C.border}`}},
             h('div',{dangerouslySetInnerHTML:{__html:`
-              <img src="/assets/logo.png" alt="Taya Fitness" style="width:150px;height:auto;display:block">`}}),
+              <img src="https://www.tayafitness.com/assets/logo.png" alt="Taya Fitness" style="width:150px;height:auto;display:block">`}}),
             h('div',{style:{fontSize:12,color:C.muted,marginTop:4}},user.email)
           ),
           h('nav',{style:{flex:1,padding:'12px 10px',overflowY:'auto'}},
@@ -3970,33 +3970,94 @@
       const [subs, setSubs] = useState([]);
       const [loading, setLoading] = useState(true);
       const [search, setSearch] = useState('');
-      const [filter, setFilter] = useState('all'); // all | active | unsub
+      const [filter, setFilter] = useState('all'); // all | active | clicked | opened | unsub | archive
+      const [erreur, setErreur] = useState('');
+      const [edit, setEdit] = useState(null); // {id, email, first_name}
+      const [saving, setSaving] = useState(false);
+      const [info, setInfo] = useState('');
 
-      useEffect(() => {
-        sb.from('newsletter_subscribers')
+      async function load() {
+        const { data, error } = await sb.from('crm_newsletter_prospects')
           .select('*')
-          .order('subscribed_at', {ascending: false})
-          .then(({data}) => { setSubs(data || []); setLoading(false); });
-      }, []);
+          .order('subscribed_at', {ascending: false});
+        if (error) setErreur(error.message);
+        setSubs(data || []);
+        setLoading(false);
+      }
+      useEffect(() => { load(); }, []);
+
+      const flash = (m) => { setInfo(m); setTimeout(() => setInfo(''), 3500); };
+
+      const isUnsub = s => s.statut_newsletter === 'desinscrit';
+      const isArchive = s => s.statut_newsletter === 'archive';
+      const isActive = s => s.statut_newsletter === 'en_cours';
 
       const filtered = subs.filter(s => {
-        const matchSearch = !search || s.email.toLowerCase().includes(search.toLowerCase()) || (s.first_name||'').toLowerCase().includes(search.toLowerCase());
-        const matchFilter = filter === 'all' || (filter === 'active' && !s.unsubscribed_at) || (filter === 'unsub' && !!s.unsubscribed_at);
+        const q = search.trim().toLowerCase();
+        const matchSearch = !q || s.email.toLowerCase().includes(q) || (s.first_name||'').toLowerCase().includes(q);
+        const matchFilter =
+          filter === 'all' ||
+          (filter === 'active' && isActive(s)) ||
+          (filter === 'clicked' && s.nb_clics > 0) ||
+          (filter === 'opened' && s.nb_ouvertures > 0) ||
+          (filter === 'unsub' && isUnsub(s)) ||
+          (filter === 'archive' && isArchive(s));
         return matchSearch && matchFilter;
       });
 
       const total = subs.length;
-      const actifs = subs.filter(s => !s.unsubscribed_at).length;
-      const desabos = subs.filter(s => !!s.unsubscribed_at).length;
-      const avgStep = subs.length ? Math.round(subs.filter(s=>!s.unsubscribed_at).reduce((a,s)=>a+s.current_step,0) / Math.max(actifs,1)) : 0;
+      const actifs = subs.filter(isActive).length;
+      const desabos = subs.filter(isUnsub).length;
+      const cliqueurs = subs.filter(s => s.nb_clics > 0).length;
+      const nbOuverts = subs.filter(s => s.nb_ouvertures > 0).length;
+      const nbArchives = subs.filter(isArchive).length;
 
       const fmt = d => d ? new Date(d).toLocaleDateString('fr-FR') : '—';
+      const stepColor = step => step >= 20 ? C.green : step >= 10 ? C.gold : C.blue;
 
-      const stepColor = step => {
-        if (step >= 20) return C.green;
-        if (step >= 10) return C.gold;
-        return C.blue;
+      const emailOk = e => /^[A-Za-z0-9_%+\-]+(\.[A-Za-z0-9_%+\-]+)*@[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}$/.test(e);
+
+      async function saveEdit() {
+        const email = (edit.email || '').trim().toLowerCase();
+        const first_name = (edit.first_name || '').trim() || null;
+        if (!emailOk(email)) { flash('Adresse email invalide'); return; }
+        setSaving(true);
+        const { error } = await sb.from('newsletter_subscribers').update({ email, first_name }).eq('id', edit.id);
+        setSaving(false);
+        if (error) {
+          flash(error.code === '23505' ? 'Cet email existe déjà dans la liste' : 'Erreur : ' + error.message);
+          return;
+        }
+        setEdit(null);
+        flash('Abonné mis à jour');
+        load();
+      }
+
+      async function removeSub(s) {
+        if (!confirm('Supprimer définitivement ' + s.email + ' de la newsletter ?\nIl ne recevra plus aucun email.')) return;
+        const { error } = await sb.from('newsletter_subscribers').delete().eq('id', s.id);
+        if (error) { flash('Erreur : ' + error.message); return; }
+        setSubs(prev => prev.filter(x => x.id !== s.id));
+        flash('Abonné supprimé');
+      }
+
+      const badge = (label, color) => h('span', {style:{background:`${color}22`,color:color,fontSize:11,fontWeight:700,padding:'3px 8px',borderRadius:20,whiteSpace:'nowrap'}}, label);
+      const statutBadge = s => {
+        if (isUnsub(s)) return badge('Désabonné', C.red);
+        if (isArchive(s)) return badge('Archivé', C.muted);
+        if (s.statut_newsletter === 'termine_a_reagi') return badge('Terminé', C.blue);
+        return badge('Actif', C.green);
       };
+      const miniBtn = (label, onClick, color) => h('button', {onClick, title: label, style:{background:'transparent',border:`1px solid ${C.border}`,color: color || C.muted,borderRadius:8,padding:'6px 10px',cursor:'pointer',fontSize:13,marginRight:6}}, label);
+
+      const filters = [
+        ['all','Tous',total],
+        ['active','Actifs',actifs],
+        ['clicked','Ont cliqué',cliqueurs],
+        ['opened','Ont ouvert',nbOuverts],
+        ['unsub','Désabonnés',desabos],
+        ['archive','Archivés',nbArchives],
+      ];
 
       return h('div', {style:{padding:'28px 32px'}},
         // Header
@@ -4007,13 +4068,16 @@
           )
         ),
 
+        info && h('div', {style:{background:C.card,border:`1px solid ${C.gold}`,color:C.white,borderRadius:10,padding:'10px 14px',fontSize:13,marginBottom:14}}, info),
+        erreur && h('div', {style:{background:C.card,border:`1px solid ${C.red}`,color:C.red,borderRadius:10,padding:'10px 14px',fontSize:13,marginBottom:14}}, 'Lecture impossible : ' + erreur),
+
         // Stats cards
         h('div', {style:{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:14,marginBottom:28}},
           ...[
             {label:'Total inscrits',value:total,color:C.blue,icon:'👥'},
             {label:'Actifs',value:actifs,color:C.green,icon:'✅'},
             {label:'Désabonnés',value:desabos,color:C.red,icon:'🚫'},
-            {label:'Étape moyenne',value:'S'+avgStep+'/30',color:C.gold,icon:'📬'},
+            {label:'Ont cliqué',value:cliqueurs,color:C.gold,icon:'🖱️'},
           ].map(stat =>
             h('div', {style:{background:C.card,border:`1px solid ${C.border}`,borderRadius:14,padding:'16px 18px'},key:stat.label},
               h('div', {style:{fontSize:20,marginBottom:6}}, stat.icon),
@@ -4024,20 +4088,20 @@
         ),
 
         // Filters + search
-        h('div', {style:{display:'flex',gap:10,marginBottom:18,alignItems:'center'}},
+        h('div', {style:{display:'flex',gap:10,marginBottom:18,alignItems:'center',flexWrap:'wrap'}},
           h('input', {
             placeholder:'Rechercher email, prénom…',
             value:search,
             onChange:e=>setSearch(e.target.value),
-            style:{...inp,flex:1,padding:'9px 14px',fontSize:13}
+            style:{...inp,flex:'1 1 220px',padding:'9px 14px',fontSize:13}
           }),
-          ...['all','active','unsub'].map(f =>
+          ...filters.map(([f,label,n]) =>
             h('button', {key:f, onClick:()=>setFilter(f), style:{
               background: filter===f ? `rgba(255,107,74,0.12)` : 'transparent',
               border: `1px solid ${filter===f ? C.gold : C.border}`,
               color: filter===f ? C.gold : C.muted,
-              borderRadius:8, padding:'8px 16px', cursor:'pointer', fontSize:12, fontWeight:600
-            }}, f==='all'?'Tous':f==='active'?'Actifs':'Désabonnés')
+              borderRadius:8, padding:'8px 14px', cursor:'pointer', fontSize:12, fontWeight:600, whiteSpace:'nowrap'
+            }}, `${label} (${n})`)
           )
         ),
 
@@ -4050,7 +4114,7 @@
                 h('table', {style:{width:'100%',borderCollapse:'collapse',fontSize:13}},
                   h('thead', null,
                     h('tr', {style:{borderBottom:`1px solid ${C.border}`,background:C.soft}},
-                      ...['Email','Prénom','Inscrit le','Étape','Statut'].map(col =>
+                      ...['Email','Prénom','Inscrit le','Étape','Ouv.','Clics','Statut','Actions'].map(col =>
                         h('th', {key:col, style:{padding:'11px 14px',textAlign:'left',fontSize:11,fontWeight:700,color:C.muted,textTransform:'uppercase',letterSpacing:'.06em'}}, col)
                       )
                     )
@@ -4058,31 +4122,48 @@
                   h('tbody', null,
                     filtered.map((s,i) =>
                       h('tr', {key:s.id, style:{borderBottom:`1px solid ${C.border}`,background:i%2===0?'transparent':C.soft+'44'}},
-                        h('td', {style:{padding:'11px 14px',color:C.white,fontWeight:500}}, s.email),
+                        h('td', {style:{padding:'11px 14px',color:C.white,fontWeight:500}}, s.email, s.est_client ? h('span', {style:{marginLeft:8}}, badge('Client', C.gold)) : null),
                         h('td', {style:{padding:'11px 14px',color:C.muted}}, s.first_name || '—'),
                         h('td', {style:{padding:'11px 14px',color:C.muted}}, fmt(s.subscribed_at)),
                         h('td', {style:{padding:'11px 14px'}},
                           h('div', {style:{display:'flex',alignItems:'center',gap:6}},
                             h('div', {style:{
-                              width:`${Math.round((s.current_step/30)*100)}%`,
+                              width:`${Math.round((Math.min(s.current_step,30)/30)*100)}%`,
                               height:4, borderRadius:2,
                               background:stepColor(s.current_step),
                               minWidth:4, maxWidth:80,
                               display:'inline-block', verticalAlign:'middle'
                             }}),
-                            h('span', {style:{color:stepColor(s.current_step),fontWeight:600}}, `${s.current_step}/30`)
+                            h('span', {style:{color:stepColor(s.current_step),fontWeight:600}}, `${Math.min(s.current_step,30)}/30`)
                           )
                         ),
-                        h('td', {style:{padding:'11px 14px'}},
-                          s.unsubscribed_at
-                            ? h('span', {style:{background:`${C.red}22`,color:C.red,fontSize:11,fontWeight:700,padding:'3px 8px',borderRadius:20}}, 'Désabonné')
-                            : h('span', {style:{background:`${C.green}22`,color:C.green,fontSize:11,fontWeight:700,padding:'3px 8px',borderRadius:20}}, 'Actif')
+                        h('td', {style:{padding:'11px 14px',color:s.nb_ouvertures>0?C.white:C.muted}}, s.nb_ouvertures || 0),
+                        h('td', {style:{padding:'11px 14px',color:s.nb_clics>0?C.gold:C.muted,fontWeight:s.nb_clics>0?700:400}}, s.nb_clics || 0),
+                        h('td', {style:{padding:'11px 14px'}}, statutBadge(s)),
+                        h('td', {style:{padding:'11px 14px',whiteSpace:'nowrap'}},
+                          miniBtn('✏️', () => setEdit({id:s.id, email:s.email, first_name:s.first_name||''})),
+                          miniBtn('🗑️', () => removeSub(s), C.red)
                         )
                       )
                     )
                   )
                 )
-              )
+              ),
+
+        // Modal édition
+        edit && h('div', {style:{position:'fixed',inset:0,background:'rgba(0,0,0,0.7)',zIndex:1000,display:'flex',alignItems:'center',justifyContent:'center',padding:16}, onClick:()=>setEdit(null)},
+          h('div', {style:{background:C.card,border:`1px solid ${C.border}`,borderRadius:16,padding:24,width:'100%',maxWidth:420}, onClick:e=>e.stopPropagation()},
+            h('div', {style:{fontSize:16,fontWeight:800,color:C.white,marginBottom:16}}, 'Modifier l’abonné'),
+            h('div', {style:{fontSize:11,color:C.muted,marginBottom:4,textTransform:'uppercase',letterSpacing:'.06em'}}, 'Email'),
+            h('input', {value:edit.email, onChange:e=>setEdit({...edit,email:e.target.value}), style:{...inp,width:'100%',marginBottom:14}}),
+            h('div', {style:{fontSize:11,color:C.muted,marginBottom:4,textTransform:'uppercase',letterSpacing:'.06em'}}, 'Prénom'),
+            h('input', {value:edit.first_name, onChange:e=>setEdit({...edit,first_name:e.target.value}), style:{...inp,width:'100%',marginBottom:18}}),
+            h('div', {style:{display:'flex',gap:10,justifyContent:'flex-end'}},
+              h('button', {onClick:()=>setEdit(null), style:{background:'transparent',border:`1px solid ${C.border}`,color:C.muted,borderRadius:10,padding:'10px 20px',cursor:'pointer'}}, 'Annuler'),
+              h('button', {onClick:saveEdit, disabled:saving, style:{background:`linear-gradient(135deg,${C.gold},#e0502f)`,border:'none',color:'#fff',borderRadius:10,padding:'10px 20px',cursor:'pointer',fontWeight:700}}, saving?'…':'Enregistrer')
+            )
+          )
+        )
       );
     }
 
